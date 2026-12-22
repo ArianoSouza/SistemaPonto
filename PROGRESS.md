@@ -1,0 +1,35 @@
+# Progresso do Projeto — Sistema de Controle de Ponto
+
+## Fases
+- [x] **Fase 1 — Fundação & Banco** (concluída e validada — 5/5 testes passando)
+  - Docker Compose (`pgvector/pgvector:pg16`, `minio`, `backend`, `caddy` profile proxy)
+  - `.env.example` / `.env` (12-Factor App)
+  - Modelos SQLAlchemy 2.0 (todas as 9 entidades + `refresh_tokens`)
+  - Migração Alembic `0001_initial_schema` com `pgvector` HNSW + trigger de imutabilidade em `time_entries`
+  - Auth JWT + Refresh Token rotativo com detecção de reuso + Argon2id + RBAC + isolamento multi-tenant
+  - Seed idempotente de `ADM_MASTER`
+  - Testes automatizados de Auth, RBAC, isolamento de tenant e imutabilidade no Postgres
+- [x] **Fase 2 — Cadastros & Jornadas** (concluída e validada — 8/8 testes passando)
+  - CRUD completo de Organizações (`ADM_MASTER` cria/lista/edita/suspende/cria `ADM`; `ADM` edita configurações e geofence da própria org)
+  - CRUD de Usuários (`ADM` cria/lista/filtra/edita/desativa colaboradores com PIN 6 dígitos em Argon2id e consentimento LGPD)
+  - Jornadas versionadas (`work_schedules` + `work_schedule_days`) com auto-fechamento de vigência anterior, bloqueio de sobreposição (`409`), cálculo automático de carga líquida (incluindo turno noturno) e proteção multi-tenant/RBAC
+- [x] **Fase 3 — Motor de Ponto (PIN + GPS + Brasília)** (concluída e validada — 13/13 testes passando)
+  - Motor central `register_time_entry` reutilizável (PIN agora e Facial na Fase 4)
+  - Relógio autoritativo do servidor em UTC convertido para `America/Sao_Paulo` + alerta de divergência (`PUNCH_CLOCK_SKEW_DETECTED`)
+  - Sequência lógica das 4 marcações + suporte a virada de turno noturno + cooldown anti-duplicidade (120s)
+  - Fórmula de Haversine no backend com modo alerta (`is_within_geofence=false` + auditoria) e modo bloqueio (`geofence_enforce=true` → 403)
+  - Modo Individual (`ADM`/`FUNCIONARIO`) e perfil dedicado **`TOTEM`** (migração `0002_add_totem_role`, tela travada `/totem`, RBAC de menor privilégio sem acesso a Dashboard/usuários) + bloqueio stateless por 15 min após 5 PINs errados
+  - Lock pessimista por organização garantindo NSR monotônico + cadeia SHA-256 verificável via `GET /api/v1/punches/integrity`
+- [ ] **Fase 4 — Biometria Facial (InsightFace + pgvector + Liveness)**
+- [x] **Fase 5 — Cálculos (`CalculationService`), Tempo Real (SSE) & Frontend** (concluída e validada — 18/18 testes backend + build TS/Vite sem erros)
+  - `CalculationService` com minutos inteiros, `Decimal` estrito (`ROUND_HALF_UP`), tolerância CLT Art. 58 §1º (5 min/marcação e 10 min/dia), extras 50%/100%, atrasos/faltas, Banco de Horas, turno noturno e suporte prévio a `time_entry_adjustments`
+  - Auto-recálculo de `daily_summaries` + broadcast SSE (`RealtimeBroadcaster`) isolado por `organization_id` a cada batida
+  - Rotas `/api/v1/dashboard/summary`, `/api/v1/dashboard/stream` (SSE), `/api/v1/dashboard/recalculate` e `/api/v1/reports/my-summary`
+  - Frontend completo em `frontend/` (React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + Zustand): Login, Dashboard Ao Vivo (SSE), Tela de Ponto (GPS + PIN Individual/Totem + Espelho), Colaboradores & Jornadas e Painel `ADM_MASTER`
+- [x] **Fase 6 — Ajustes Auditados, Auditoria, Exportação & Hardening Final** (concluída e validada — 20/20 testes passando + Docker atualizado)
+  - Ajustes manuais auditados (`ADD_MISSING`, `OVERRIDE_TIME`, `DISREGARD`) via `/api/v1/adjustments` sem nunca alterar `time_entries`, com recálculo automático e broadcast SSE
+  - Trilha de auditoria (`GET /api/v1/audit-logs`) isolada por tenant para `ADM` e global para `ADM_MASTER`
+  - Exportação oficial de espelho de ponto, banco de horas e previsão financeira em CSV (UTF-8 BOM para Excel) e PDF (`fpdf2`) para `ADM` e colaborador
+  - Métricas globais e saúde do banco para `ADM_MASTER` (`GET /api/v1/admin/metrics`)
+  - Hardening de produção em `Settings.assert_production_hardening()` + documentação completa em `DEPLOY.md` (LAN HTTPS com Caddy, Cloudflare Tunnel e migração para nuvem)
+  - Frontend atualizado: aba **Ajustes & Relatórios** (`/ajustes`), botão **Configurar Geofence** em Colaboradores, exportação pessoal CSV/PDF e métricas globais no Painel Master
