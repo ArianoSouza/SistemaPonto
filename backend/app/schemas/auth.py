@@ -11,6 +11,10 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=6, max_length=128)
 
 
+class RefreshRequest(BaseModel):
+    refresh_token: str | None = None
+
+
 class AuthenticatedUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -29,3 +33,4 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: AuthenticatedUserResponse
+    refresh_token: str | None = None

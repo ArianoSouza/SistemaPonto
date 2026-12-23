@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,8 +6,14 @@ from app.core.config import settings
 from app.core.deps import TenantContext, get_client_ip, get_current_tenant_context
 from app.core.rate_limit import limiter
 from app.db.session import get_db
+from app.models.enums import UserRole
 from app.models.user import User
-from app.schemas.auth import AuthenticatedUserResponse, LoginRequest, TokenResponse
+from app.schemas.auth import (
+    AuthenticatedUserResponse,
+    LoginRequest,
+    RefreshRequest,
+    TokenResponse,
+)
 from app.schemas.common import MessageResponse
 from app.services.audit_service import record_audit_log
 from app.services.auth_service import (
@@ -18,6 +24,13 @@ from app.services.auth_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _is_mobile_totem_client(request: Request, user: User) -> bool:
+    return (
+        user.role == UserRole.TOTEM
+        and request.headers.get("x-client-type", "").strip().lower() == "mobile-totem"
+    )
 
 
 def _set_refresh_cookie(response: Response, raw_refresh_token: str) -> None:
@@ -75,6 +88,7 @@ async def login(
         access_token=access_token,
         expires_in=expires_in,
         user=AuthenticatedUserResponse.model_validate(user),
+        refresh_token=raw_refresh if _is_mobile_totem_client(request, user) else None,
     )
 
 
@@ -82,9 +96,12 @@ async def login(
 async def refresh_session(
     request: Request,
     response: Response,
+    payload: RefreshRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
     raw_refresh = request.cookies.get(settings.refresh_cookie_name)
+    if not raw_refresh and payload is not None:
+        raw_refresh = payload.refresh_token
     if not raw_refresh:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -102,6 +119,7 @@ async def refresh_session(
         access_token=access_token,
         expires_in=expires_in,
         user=AuthenticatedUserResponse.model_validate(user),
+        refresh_token=new_raw_refresh if _is_mobile_totem_client(request, user) else None,
     )
 
 
@@ -109,9 +127,12 @@ async def refresh_session(
 async def logout(
     request: Request,
     response: Response,
+    payload: RefreshRequest | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
     raw_refresh = request.cookies.get(settings.refresh_cookie_name)
+    if not raw_refresh and payload is not None:
+        raw_refresh = payload.refresh_token
     await revoke_refresh_token(db, raw_refresh_token=raw_refresh)
     _clear_refresh_cookie(response)
     return MessageResponse(message="Sessao encerrada com sucesso.")

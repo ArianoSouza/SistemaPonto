@@ -38,7 +38,7 @@ coverage.xml
 
 # --- Modelos ML / Biometria (InsightFace / ONNX caches) ---
 .insightface/
-models/
+/models/
 *.onnx
 *.bin
 
@@ -47,6 +47,9 @@ node_modules/
 frontend/dist/
 frontend/dist-ssr/
 frontend/.vite/
+totem-app/dist/
+totem-app/android/
+*.apk
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
