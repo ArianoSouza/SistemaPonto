@@ -20,7 +20,11 @@
   - Fórmula de Haversine no backend com modo alerta (`is_within_geofence=false` + auditoria) e modo bloqueio (`geofence_enforce=true` → 403)
   - Modo Individual (`ADM`/`FUNCIONARIO`) e perfil dedicado **`TOTEM`** (migração `0002_add_totem_role`, tela travada `/totem`, RBAC de menor privilégio sem acesso a Dashboard/usuários) + bloqueio stateless por 15 min após 5 PINs errados
   - Lock pessimista por organização garantindo NSR monotônico + cadeia SHA-256 verificável via `GET /api/v1/punches/integrity`
-- [ ] **Fase 4 — Biometria Facial (InsightFace + pgvector + Liveness)**
+- [x] **Fase 4 — Biometria Facial (InsightFace + pgvector + Liveness)**
+  - `BiometricProvider` desacoplado (`InsightFaceProvider` local CPU configurável via `BIOMETRIC_MODEL_NAME`, iniciando com `buffalo_sc`, `StubBiometricProvider` para testes e `CloudBiometricProvider` pronto para nuvem)
+  - Cadastro facial em 3 ângulos com validação de consistência e consentimento LGPD (`POST /api/v1/users/{id}/biometrics/enroll`), revogação LGPD (`DELETE /api/v1/users/{id}/biometrics`) e armazenamento exclusivo de vetores `VECTOR(512)` (sem fotos cruas)
+  - Batida facial 1:1 no modo Individual (`POST /api/v1/punches/facial`) e identificação 1:N via `pgvector` HNSW no Modo Totem (`POST /api/v1/punches/totem/identify-facial`) com token assinado curto + tela de confirmação + fallback automático para PIN após 3 falhas
+  - Câmera + prova de vida offline (`@mediapipe/tasks-vision` FaceLandmarker com WASM e `.task` locais) no Frontend Web (`EmployeesPage`, `PunchPage`, `TotemPage`) e no App Android (`totem-app`)
 - [x] **Fase 5 — Cálculos (`CalculationService`), Tempo Real (SSE) & Frontend** (concluída e validada — 18/18 testes backend + build TS/Vite sem erros)
   - `CalculationService` com minutos inteiros, `Decimal` estrito (`ROUND_HALF_UP`), tolerância CLT Art. 58 §1º (5 min/marcação e 10 min/dia), extras 50%/100%, atrasos/faltas, Banco de Horas, turno noturno e suporte prévio a `time_entry_adjustments`
   - Auto-recálculo de `daily_summaries` + broadcast SSE (`RealtimeBroadcaster`) isolado por `organization_id` a cada batida

@@ -12,6 +12,7 @@ import type {
   PunchType,
   TimeEntry,
   TokenResponse,
+  TotemFacialIdentifyInfo,
   TotemIdentifyInfo,
 } from './types';
 
@@ -66,6 +67,10 @@ export async function testServerConnection(serverUrl: string): Promise<HealthRes
     throw new ApiError(res.status, await parseErrorMessage(res));
   }
   return (await res.json()) as HealthResponse;
+}
+
+export async function getServerHealth(): Promise<HealthResponse> {
+  return testServerConnection(getSavedServerUrl());
 }
 
 export async function refreshSession(): Promise<TokenResponse | null> {
@@ -216,6 +221,13 @@ export function identifyByPin(pin: string): Promise<TotemIdentifyInfo> {
   });
 }
 
+export function identifyByFace(image_base64: string): Promise<TotemFacialIdentifyInfo> {
+  return apiFetch<TotemFacialIdentifyInfo>('/punches/totem/identify-facial', {
+    method: 'POST',
+    body: JSON.stringify({ image_base64 }),
+  });
+}
+
 export function punchWithPin(payload: {
   pin: string;
   expected_user_id: string;
@@ -226,6 +238,21 @@ export function punchWithPin(payload: {
   client_reported_at?: string;
 }): Promise<TimeEntry> {
   return apiFetch<TimeEntry>('/punches/pin', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function punchWithFace(payload: {
+  facial_confirmation_token: string;
+  expected_user_id: string;
+  latitude: string;
+  longitude: string;
+  geo_accuracy_meters?: string;
+  entry_type?: PunchType;
+  client_reported_at?: string;
+}): Promise<TimeEntry> {
+  return apiFetch<TimeEntry>('/punches/facial', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

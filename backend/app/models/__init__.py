@@ -8,6 +8,7 @@ from app.models.enums import (
     SalaryType,
     UserRole,
 )
+from app.models.hr import Holiday, JustifiedAbsence, PayrollPeriodLock
 from app.models.organization import Organization
 from app.models.punch import DailySummary, TimeEntry, TimeEntryAdjustment
 from app.models.schedule import WorkSchedule, WorkScheduleDay
@@ -20,7 +21,10 @@ __all__ = [
     "DailySummary",
     "DailySummaryStatus",
     "FaceEmbedding",
+    "Holiday",
+    "JustifiedAbsence",
     "Organization",
+    "PayrollPeriodLock",
     "PunchType",
     "RefreshToken",
     "SalaryType",

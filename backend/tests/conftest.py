@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.rate_limit import limiter
 from app.db.session import get_db
 from app.main import app
+from app.services.biometrics import reset_biometric_provider
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -39,7 +40,8 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         await session.execute(
             text(
                 "TRUNCATE TABLE "
-                "audit_logs, daily_summaries, time_entry_adjustments, time_entries, "
+                "audit_logs, payroll_period_locks, justified_absences, holidays, "
+                "daily_summaries, time_entry_adjustments, time_entries, "
                 "work_schedule_days, work_schedules, face_embeddings, refresh_tokens, "
                 "users, organizations RESTART IDENTITY CASCADE"
             )
@@ -53,6 +55,9 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 @pytest_asyncio.fixture
 async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     limiter.enabled = False
+    original_provider = settings.biometric_provider
+    settings.biometric_provider = "stub"
+    reset_biometric_provider()
 
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
@@ -64,3 +69,5 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
     app.dependency_overrides.clear()
     limiter.enabled = settings.rate_limit_enabled
+    settings.biometric_provider = original_provider
+    reset_biometric_provider()

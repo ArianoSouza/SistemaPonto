@@ -12,3 +12,7 @@ slowapi>=0.1.9,<1.0.0
 tzdata>=2024.2
 python-multipart>=0.0.19,<1.0.0
 fpdf2>=2.8.2,<3.0.0
+numpy>=1.26.4,<2.0.0
+opencv-python-headless>=4.10.0,<5.0.0
+onnxruntime>=1.19.0,<2.0.0
+insightface>=0.7.3,<1.0.0

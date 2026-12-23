@@ -126,6 +126,10 @@ class WorkScheduleDay(Base):
             "expected_work_minutes >= 0",
             name="schedule_expected_minutes_non_negative",
         ),
+        CheckConstraint(
+            "expected_break_minutes IS NULL OR (expected_break_minutes >= 0 AND expected_break_minutes <= 480)",
+            name="schedule_break_minutes_range",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -144,6 +148,7 @@ class WorkScheduleDay(Base):
     expected_entry: Mapped[time | None] = mapped_column(Time, nullable=True)
     expected_break_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     expected_break_end: Mapped[time | None] = mapped_column(Time, nullable=True)
+    expected_break_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     expected_exit: Mapped[time | None] = mapped_column(Time, nullable=True)
     expected_work_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")

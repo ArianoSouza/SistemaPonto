@@ -17,9 +17,15 @@ def compute_expected_minutes(
     expected_entry: time | None,
     expected_break_start: time | None,
     expected_break_end: time | None,
+    expected_break_minutes: int | None = None,
     expected_exit: time | None,
 ) -> int:
-    """Calcula minutos liquidos previstos para o dia, suportando turno diurno e noturno."""
+    """
+    Calcula minutos liquidos previstos para o dia, suportando:
+    - turno diurno e noturno;
+    - intervalo fixo (expected_break_start..expected_break_end);
+    - intervalo flexivel por duracao (expected_break_minutes, ex.: 15 min de estagiario).
+    """
     if not is_workday:
         return 0
     if expected_entry is None or expected_exit is None:
@@ -40,6 +46,8 @@ def compute_expected_minutes(
         if be_m <= bs_m:
             be_m += 24 * 60
         break_duration = be_m - bs_m
+    elif expected_break_minutes is not None and expected_break_minutes > 0:
+        break_duration = expected_break_minutes
 
     net = gross - break_duration
     if net <= 0:
@@ -53,6 +61,12 @@ class WorkScheduleDayInput(BaseModel):
     expected_entry: time | None = None
     expected_break_start: time | None = None
     expected_break_end: time | None = None
+    expected_break_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=480,
+        description="Duracao do intervalo flexivel em minutos (usado quando nao ha horario fixo de intervalo).",
+    )
     expected_exit: time | None = None
     expected_work_minutes: int | None = Field(default=None, ge=0, le=1440)
 
@@ -62,6 +76,7 @@ class WorkScheduleDayInput(BaseModel):
             self.expected_entry = None
             self.expected_break_start = None
             self.expected_break_end = None
+            self.expected_break_minutes = None
             self.expected_exit = None
             self.expected_work_minutes = 0
             return self
@@ -78,11 +93,18 @@ class WorkScheduleDayInput(BaseModel):
                 f"Dia {self.day_of_week}: informe ambos expected_break_start e expected_break_end ou nenhum."
             )
 
+        # Quando ha horario fixo de intervalo, o intervalo flexivel fica nulo para evitar ambiguidade
+        if has_bs and has_be:
+            self.expected_break_minutes = None
+        elif self.expected_break_minutes == 0:
+            self.expected_break_minutes = None
+
         computed = compute_expected_minutes(
             is_workday=self.is_workday,
             expected_entry=self.expected_entry,
             expected_break_start=self.expected_break_start,
             expected_break_end=self.expected_break_end,
+            expected_break_minutes=self.expected_break_minutes,
             expected_exit=self.expected_exit,
         )
         if self.expected_work_minutes is None:
@@ -155,6 +177,7 @@ class WorkScheduleDayResponse(BaseModel):
     expected_entry: time | None
     expected_break_start: time | None
     expected_break_end: time | None
+    expected_break_minutes: int | None = None
     expected_exit: time | None
     expected_work_minutes: int
 

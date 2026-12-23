@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.models.enums import AuthMethod, DailySummaryStatus, PunchType, SalaryType
 from app.models.schedule import WorkSchedule, WorkScheduleDay
 from app.models.user import User
-from app.services.calculation_service import calculate_day_pure, recalculate_daily_summary
+from app.services.calculation_service import calculate_day_pure
 from app.services.punch_service import register_time_entry
 from app.services.realtime_service import RealtimeBroadcaster
 from app.services.seed_service import seed_master_admin
@@ -230,6 +230,78 @@ def test_calc_overtime_50_100_deduction_hourly_and_time_bank() -> None:
     assert res_absent.status == DailySummaryStatus.ABSENT
     assert res_absent.late_minutes == 480
     assert res_absent.estimated_deduction_amount == Decimal("80.00")
+
+
+def test_calc_flexible_break_intern_clt_tolerance() -> None:
+    """Estagiario 08:00-14:00 com 15 min de intervalo flexivel (carga liquida prevista = 345 min)."""
+    sched, _ = _make_schedule(
+        salary_type=SalaryType.MONTHLY,
+        base_salary=Decimal("1500.00"),
+        divisor=150,
+    )
+    intern_day = WorkScheduleDay(
+        id=uuid.uuid4(),
+        work_schedule_id=sched.id,
+        day_of_week=1,
+        is_workday=True,
+        expected_entry=time(8, 0),
+        expected_break_start=None,
+        expected_break_end=None,
+        expected_break_minutes=15,
+        expected_exit=time(14, 0),
+        expected_work_minutes=345,
+    )
+
+    # 1) Tira 15 min em horario livre (10:20-10:35) -> 345 min trabalhados, saldo 0
+    res_exact = calculate_day_pure(
+        work_date=date(2026, 8, 10),
+        today_local=date(2026, 8, 10),
+        punches_by_type_local={
+            PunchType.ENTRADA: _dt(2026, 8, 10, 8, 0),
+            PunchType.SAIDA_INTERVALO: _dt(2026, 8, 10, 10, 20),
+            PunchType.RETORNO_INTERVALO: _dt(2026, 8, 10, 10, 35),
+            PunchType.SAIDA: _dt(2026, 8, 10, 14, 0),
+        },
+        schedule=sched,
+        schedule_day=intern_day,
+    )
+    assert res_exact.status == DailySummaryStatus.COMPLETE
+    assert res_exact.worked_minutes == 345
+    assert res_exact.balance_minutes == 0
+
+    # 2) Tira 15 min as 11:15-11:30 + varia +3m na entrada e +2m na saida -> tolerancia CLT preservada!
+    res_tol = calculate_day_pure(
+        work_date=date(2026, 8, 10),
+        today_local=date(2026, 8, 10),
+        punches_by_type_local={
+            PunchType.ENTRADA: _dt(2026, 8, 10, 8, 3),
+            PunchType.SAIDA_INTERVALO: _dt(2026, 8, 10, 11, 15),
+            PunchType.RETORNO_INTERVALO: _dt(2026, 8, 10, 11, 30),
+            PunchType.SAIDA: _dt(2026, 8, 10, 14, 2),
+        },
+        schedule=sched,
+        schedule_day=intern_day,
+    )
+    assert res_tol.worked_minutes == 344
+    assert res_tol.balance_minutes == 0
+    assert res_tol.late_minutes == 0
+
+    # 3) Tira 23 min de pausa (excedeu 8 min > 5 min tolerancia) -> computa 8 min de atraso
+    res_long_break = calculate_day_pure(
+        work_date=date(2026, 8, 10),
+        today_local=date(2026, 8, 10),
+        punches_by_type_local={
+            PunchType.ENTRADA: _dt(2026, 8, 10, 8, 0),
+            PunchType.SAIDA_INTERVALO: _dt(2026, 8, 10, 10, 0),
+            PunchType.RETORNO_INTERVALO: _dt(2026, 8, 10, 10, 23),
+            PunchType.SAIDA: _dt(2026, 8, 10, 14, 0),
+        },
+        schedule=sched,
+        schedule_day=intern_day,
+    )
+    assert res_long_break.worked_minutes == 337
+    assert res_long_break.balance_minutes == -8
+    assert res_long_break.late_minutes == 8
 
 
 @pytest.mark.asyncio

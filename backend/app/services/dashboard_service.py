@@ -25,7 +25,7 @@ from app.services.calculation_service import (
     recalculate_daily_summary,
     resolve_effective_punches,
 )
-from app.services.schedule_service import get_active_schedule_for_date
+from app.services.schedule_service import get_active_schedules_for_org
 
 
 def _month_bounds(ref: date) -> tuple[date, date]:
@@ -98,6 +98,15 @@ async def build_dashboard_summary(
     for s in month_summaries_res.scalars().all():
         summaries_by_user.setdefault(s.user_id, []).append(s)
 
+    # Carrega todas as jornadas vigentes da organizacao em lote (1 query ao inves de N+1)
+    schedules_by_user = await get_active_schedules_for_org(
+        db,
+        organization_id=organization_id,
+        on_date=ref_date,
+        user_ids=[u.id for u in users],
+        tz_name=org.timezone,
+    )
+
     rows: list[LiveEmployeeRow] = []
     kpi_working = 0
     kpi_break = 0
@@ -113,18 +122,13 @@ async def build_dashboard_summary(
 
     dow = _python_weekday_to_schema_dow(ref_date)
 
+    # --- Agregacao por colaborador (KPIs globais sao somados antes dos filtros de tela) ---
     for user in users:
         user_day_entries = entries_by_user.get(user.id, [])
         user_day_adjs = adj_by_user.get(user.id, [])
         effective = resolve_effective_punches(user_day_entries, user_day_adjs, org.timezone)
 
-        schedule = await get_active_schedule_for_date(
-            db,
-            organization_id=organization_id,
-            user_id=user.id,
-            on_date=ref_date,
-            tz_name=org.timezone,
-        )
+        schedule = schedules_by_user.get(user.id)
         sched_day = (
             next((d for d in schedule.days if d.day_of_week == dow), None)
             if schedule is not None
@@ -165,6 +169,7 @@ async def build_dashboard_summary(
         m_balance = sum(s.balance_minutes for s in u_summaries)
         m_ot = sum(s.overtime_50_minutes + s.overtime_100_minutes for s in u_summaries)
         m_late = sum(s.late_minutes for s in u_summaries)
+        m_night = sum(s.night_minutes for s in u_summaries)
         m_pay = quantize_money(sum((Decimal(s.estimated_pay_amount) for s in u_summaries), Decimal("0.00")))
         m_ded = quantize_money(
             sum((Decimal(s.estimated_deduction_amount) for s in u_summaries), Decimal("0.00"))
@@ -231,6 +236,7 @@ async def build_dashboard_summary(
             month_time_bank_balance_minutes=m_balance,
             month_overtime_minutes=m_ot,
             month_late_minutes=m_late,
+            month_night_minutes=m_night,
             month_estimated_pay_amount=m_pay,
             month_estimated_deduction_amount=m_ded,
             has_inconsistency=has_inconsistency,
@@ -321,6 +327,10 @@ async def build_user_period_summary(
         total_overtime_50_minutes=sum(s.overtime_50_minutes for s in summaries),
         total_overtime_100_minutes=sum(s.overtime_100_minutes for s in summaries),
         total_late_minutes=sum(s.late_minutes for s in summaries),
+        total_night_minutes=sum(s.night_minutes for s in summaries),
+        total_estimated_night_premium_amount=quantize_money(
+            sum((Decimal(s.estimated_night_premium_amount) for s in summaries), Decimal("0.00"))
+        ),
         total_estimated_pay_amount=quantize_money(
             sum((Decimal(s.estimated_pay_amount) for s in summaries), Decimal("0.00"))
         ),

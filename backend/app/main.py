@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Client-Type"],
+        expose_headers=["Content-Disposition"],
     )
 
     @app.middleware("http")

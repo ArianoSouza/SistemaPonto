@@ -372,3 +372,34 @@ async def test_work_schedule_versioning_night_shift_and_overlap_protection(
             json={"base_salary_or_rate": "9999.00"},
         )
     ).status_code == 403
+
+    # Jornada de estagiario para Pedro: 08:00-14:00 com intervalo flexivel de 15 min -> 345 min liquidos
+    intern_days = [
+        {"day_of_week": 0, "is_workday": False},
+        {"day_of_week": 6, "is_workday": False},
+    ] + [
+        {
+            "day_of_week": dow,
+            "is_workday": True,
+            "expected_entry": "08:00:00",
+            "expected_break_minutes": 15,
+            "expected_exit": "14:00:00",
+        }
+        for dow in range(1, 6)
+    ]
+    intern_resp = await client.post(
+        f"/api/v1/users/{emp2}/schedules",
+        headers=adm_h,
+        json={
+            "effective_from": "2026-01-01",
+            "salary_type": "MONTHLY",
+            "base_salary_or_rate": "1500.00",
+            "monthly_hours_divisor": 150,
+            "days": intern_days,
+        },
+    )
+    assert intern_resp.status_code == 201, intern_resp.text
+    intern_mon = next(d for d in intern_resp.json()["days"] if d["day_of_week"] == 1)
+    assert intern_mon["expected_break_minutes"] == 15
+    assert intern_mon["expected_break_start"] is None
+    assert intern_mon["expected_work_minutes"] == 345

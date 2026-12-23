@@ -13,6 +13,7 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.models.enums import UserRole
 from app.models.organization import Organization
 from app.models.user import User
+from app.core.timezone import now_local
 from app.schemas.dashboard import (
     DashboardSummaryResponse,
     LiveEmployeeStatusType,
@@ -20,11 +21,13 @@ from app.schemas.dashboard import (
     RecalculateRequest,
     RecalculateResponse,
 )
+from app.schemas.hr import EmployeeMonthDetailResponse
 from app.services.dashboard_service import (
     build_dashboard_summary,
     build_user_period_summary,
     recalculate_period,
 )
+from app.services.hr_service import build_employee_month_detail
 from app.services.realtime_service import realtime_broadcaster
 
 router = APIRouter(tags=["dashboard"])
@@ -149,6 +152,25 @@ async def trigger_period_recalculation(
         recalculated_count=count,
         start_date=payload.start_date,
         end_date=payload.end_date,
+    )
+
+
+@router.get("/dashboard/employees/{user_id}/month", response_model=EmployeeMonthDetailResponse)
+async def get_employee_month_detail(
+    user_id: uuid.UUID,
+    year: int | None = Query(default=None, ge=2000, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+    ctx: TenantContext = Depends(require_roles(UserRole.ADM)),
+    db: AsyncSession = Depends(get_db),
+) -> EmployeeMonthDetailResponse:
+    assert ctx.organization_id is not None
+    today = now_local().date()
+    return await build_employee_month_detail(
+        db,
+        organization_id=ctx.organization_id,
+        user_id=user_id,
+        year=year or today.year,
+        month=month or today.month,
     )
 
 

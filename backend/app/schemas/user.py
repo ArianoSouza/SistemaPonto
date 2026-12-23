@@ -84,12 +84,13 @@ class UserResponse(BaseModel):
     role: UserRole
     is_active: bool
     has_pin: bool
+    has_biometrics: bool = False
     biometric_consent_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
     @classmethod
-    def from_orm_user(cls, user) -> "UserResponse":
+    def from_orm_user(cls, user, *, has_biometrics: bool = False) -> "UserResponse":
         return cls(
             id=user.id,
             organization_id=user.organization_id,
@@ -99,6 +100,7 @@ class UserResponse(BaseModel):
             role=user.role,
             is_active=user.is_active,
             has_pin=bool(user.pin_hash),
+            has_biometrics=has_biometrics,
             biometric_consent_at=user.biometric_consent_at,
             created_at=user.created_at,
             updated_at=user.updated_at,

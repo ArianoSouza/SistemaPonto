@@ -188,6 +188,15 @@ class DailySummary(Base):
     late_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
+    night_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    estimated_night_premium_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0.00"),
+    )
     estimated_pay_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2),
         nullable=False,

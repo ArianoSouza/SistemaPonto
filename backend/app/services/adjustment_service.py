@@ -13,6 +13,7 @@ from app.models.user import User
 from app.schemas.adjustment import TimeEntryAdjustmentCreate
 from app.services.audit_service import record_audit_log
 from app.services.calculation_service import recalculate_daily_summary
+from app.services.hr_service import assert_date_not_locked
 from app.services.realtime_service import realtime_broadcaster
 
 
@@ -24,6 +25,10 @@ async def create_time_entry_adjustment(
     payload: TimeEntryAdjustmentCreate,
     ip_address: str | None = None,
 ) -> tuple[TimeEntryAdjustment, Organization, User, User]:
+    await assert_date_not_locked(
+        db, organization_id=organization_id, target_date=payload.work_date
+    )
+
     org = (
         await db.execute(select(Organization).where(Organization.id == organization_id))
     ).scalar_one()

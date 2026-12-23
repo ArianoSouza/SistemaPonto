@@ -240,16 +240,36 @@ async def test_adjustments_audit_exports_and_master_metrics(
     assert my_sum_override["total_worked_minutes"] == 480
     assert my_sum_override["total_estimated_pay_amount"] == "0.00"
 
-    # Exportacao CSV & PDF
+    # Exportacao CSV & PDF (Geral e Individual)
     csv_resp = await client.get(
         "/api/v1/exports/timesheet.csv?start_date=2026-08-01&end_date=2026-08-31",
         headers=adm_a_h,
     )
     assert csv_resp.status_code == 200
     assert "text/csv" in csv_resp.headers["content-type"]
+    assert "relatorio-ponto-geral-" in csv_resp.headers["content-disposition"]
     csv_text = csv_resp.content.decode("utf-8-sig")
     assert "Fernanda Costa" in csv_text
+    assert "Valor-Hora (R$)" in csv_text
+    assert "RESUMO CONSOLIDADO" in csv_text
     assert ";SIM;" in csv_text  # coluna Ajustado
+
+    pdf_geral_resp = await client.get(
+        "/api/v1/exports/timesheet.pdf?start_date=2026-08-01&end_date=2026-08-31",
+        headers=adm_a_h,
+    )
+    assert pdf_geral_resp.status_code == 200
+    assert pdf_geral_resp.headers["content-type"] == "application/pdf"
+    assert "relatorio-ponto-geral-" in pdf_geral_resp.headers["content-disposition"]
+    assert pdf_geral_resp.content.startswith(b"%PDF-")
+
+    pdf_ind_resp = await client.get(
+        f"/api/v1/exports/timesheet.pdf?start_date=2026-08-01&end_date=2026-08-31&user_id={emp_id}",
+        headers=adm_a_h,
+    )
+    assert pdf_ind_resp.status_code == 200
+    assert "f601-fernanda-costa" in pdf_ind_resp.headers["content-disposition"]
+    assert pdf_ind_resp.content.startswith(b"%PDF-")
 
     pdf_resp = await client.get(
         "/api/v1/exports/timesheet.pdf?start_date=2026-08-01&end_date=2026-08-31",

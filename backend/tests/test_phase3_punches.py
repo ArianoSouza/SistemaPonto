@@ -484,3 +484,81 @@ async def test_full_4_punch_chain_night_shift_and_tenant_isolation(
         },
     )
     assert cross_kiosk.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_short_breakless_shift_uses_2_punch_sequence(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Jornada curta sem intervalo (ex.: 4h corridas) espera apenas ENTRADA -> SAIDA."""
+    _, adm_h, emp_id, emp_h = await _bootstrap_org_and_employee(
+        client,
+        db_session,
+        cnpj="89.888.888/0001-89",
+        adm_email="adm@curta.com.br",
+        emp_email="emp@curta.com.br",
+        emp_code="C401",
+        emp_pin="654987",
+    )
+
+    # Configura jornada de 4h sem intervalo todos os dias da semana
+    short_days = [
+        {
+            "day_of_week": dow,
+            "is_workday": True,
+            "expected_entry": "08:00:00",
+            "expected_exit": "12:00:00",
+        }
+        for dow in range(7)
+    ]
+    sched_resp = await client.post(
+        f"/api/v1/users/{emp_id}/schedules",
+        headers=adm_h,
+        json={
+            "effective_from": "2025-01-01",
+            "salary_type": "HOURLY",
+            "base_salary_or_rate": "20.00",
+            "days": short_days,
+        },
+    )
+    assert sched_resp.status_code == 201, sched_resp.text
+
+    user = (await db_session.execute(select(User).where(User.id == emp_id))).scalar_one()
+
+    # Registra ENTRADA as 08:00 BRT e SAIDA as 12:00 BRT (sem intervalo)
+    e1, _, _ = await register_time_entry(
+        db_session,
+        organization_id=user.organization_id,
+        target_user=user,
+        actor_user_id=user.id,
+        auth_method=AuthMethod.PIN,
+        latitude=Decimal("-23.5505200"),
+        longitude=Decimal("-46.6333080"),
+        recorded_at_utc_override=datetime(2026, 8, 10, 11, 0, tzinfo=timezone.utc),
+        pin_for_verification="654987",
+    )
+    assert e1.entry_type == PunchType.ENTRADA
+
+    e2, _, _ = await register_time_entry(
+        db_session,
+        organization_id=user.organization_id,
+        target_user=user,
+        actor_user_id=user.id,
+        auth_method=AuthMethod.PIN,
+        latitude=Decimal("-23.5505200"),
+        longitude=Decimal("-46.6333080"),
+        recorded_at_utc_override=datetime(2026, 8, 10, 15, 0, tzinfo=timezone.utc),
+        pin_for_verification="654987",
+    )
+    assert e2.entry_type == PunchType.SAIDA
+
+    # Resumo pessoal confirma 240 min trabalhados, COMPLETE e saldo 0
+    summary = (
+        await client.get(
+            "/api/v1/reports/my-summary?start_date=2026-08-01&end_date=2026-08-31",
+            headers=emp_h,
+        )
+    ).json()
+    assert summary["total_worked_minutes"] == 240
+    assert summary["accumulated_balance_minutes"] == 0
+    assert summary["days"][0]["status"] == "COMPLETE"

@@ -23,6 +23,10 @@ PUNCH_SEQUENCE: tuple[PunchType, ...] = (
     PunchType.RETORNO_INTERVALO,
     PunchType.SAIDA,
 )
+SHORT_SHIFT_PUNCH_SEQUENCE: tuple[PunchType, ...] = (
+    PunchType.ENTRADA,
+    PunchType.SAIDA,
+)
 
 GENESIS_HASH = "0" * 64
 EARTH_RADIUS_METERS = 6_371_000.0
@@ -32,6 +36,11 @@ PIN_MAX_FAILED_ATTEMPTS = 5
 PIN_LOCKOUT_WINDOW_MINUTES = 15
 TOTEM_IDENTIFY_MAX_FAILED_ATTEMPTS = 10
 NIGHT_SHIFT_LOOKBACK_HOURS = 16
+
+
+# =============================================================================
+# 1. Geofence (Haversine) e Cadeia Criptografica SHA-256
+# =============================================================================
 
 
 def haversine_distance_meters(
@@ -97,6 +106,11 @@ def evaluate_geofence(
     return is_within, distance
 
 
+# =============================================================================
+# 2. Resolucao de Data de Referencia (Fuso Local + Virada Noturna) e Sequencia
+# =============================================================================
+
+
 async def resolve_work_date_and_entries(
     db: AsyncSession,
     *,
@@ -150,12 +164,64 @@ async def resolve_work_date_and_entries(
     return today_local, []
 
 
-def determine_next_punch_type(existing_entries: list[TimeEntry]) -> PunchType | None:
+def determine_next_punch_type(
+    existing_entries: list[TimeEntry],
+    sequence: tuple[PunchType, ...] = PUNCH_SEQUENCE,
+) -> PunchType | None:
     recorded_types = {e.entry_type for e in existing_entries}
-    for punch_type in PUNCH_SEQUENCE:
+    for punch_type in sequence:
         if punch_type not in recorded_types:
             return punch_type
     return None
+
+
+async def get_expected_punch_sequence(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    user_id: uuid.UUID,
+    work_date: date,
+    org_timezone: str,
+) -> tuple[PunchType, ...]:
+    """
+    Retorna a sequencia esperada de batidas para o dia:
+    - 2 batidas (ENTRADA -> SAIDA) quando a jornada do dia e dia util SEM intervalo
+      (nem horario fixo nem intervalo flexivel, ex.: turno corrido de 4h).
+    - 4 batidas (padrao) nos demais casos.
+    """
+    from app.services.schedule_service import get_active_schedule_for_date
+
+    schedule = await get_active_schedule_for_date(
+        db,
+        organization_id=organization_id,
+        user_id=user_id,
+        on_date=work_date,
+        tz_name=org_timezone,
+    )
+    if schedule is None:
+        return PUNCH_SEQUENCE
+
+    dow = (work_date.weekday() + 1) % 7
+    sched_day = next((d for d in schedule.days if d.day_of_week == dow), None)
+    if sched_day is None or not sched_day.is_workday:
+        return PUNCH_SEQUENCE
+
+    has_fixed_break = (
+        sched_day.expected_break_start is not None
+        and sched_day.expected_break_end is not None
+    )
+    has_flex_break = (
+        sched_day.expected_break_minutes is not None
+        and sched_day.expected_break_minutes > 0
+    )
+    if not has_fixed_break and not has_flex_break:
+        return SHORT_SHIFT_PUNCH_SEQUENCE
+    return PUNCH_SEQUENCE
+
+
+# =============================================================================
+# 3. Verificacao de PIN (Argon2id + Lockout Stateless) e Identificacao Totem
+# =============================================================================
 
 
 async def _check_and_record_pin_verification(
@@ -441,6 +507,11 @@ async def resolve_target_user_for_pin_punch(
     return target
 
 
+# =============================================================================
+# 4. Motor Central de Registro de Ponto (Append-Only / Imutavel)
+# =============================================================================
+
+
 async def register_time_entry(
     db: AsyncSession,
     *,
@@ -527,11 +598,18 @@ async def register_time_entry(
         recorded_at_utc=recorded_at_utc,
         org_timezone=org.timezone,
     )
-    expected_next = determine_next_punch_type(day_entries)
+    punch_sequence = await get_expected_punch_sequence(
+        db,
+        organization_id=org.id,
+        user_id=target_user.id,
+        work_date=work_date,
+        org_timezone=org.timezone,
+    )
+    expected_next = determine_next_punch_type(day_entries, punch_sequence)
     if expected_next is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Todas as 4 marcacoes da jornada deste dia ja foram registradas.",
+            detail=f"Todas as {len(punch_sequence)} marcacoes da jornada deste dia ja foram registradas.",
         )
 
     if requested_entry_type is not None:
@@ -716,6 +794,11 @@ async def register_time_entry(
         },
     )
     return entry, org, distance_meters
+
+
+# =============================================================================
+# 5. Auditoria de Integridade da Cadeia NSR + SHA-256
+# =============================================================================
 
 
 async def verify_organization_chain(

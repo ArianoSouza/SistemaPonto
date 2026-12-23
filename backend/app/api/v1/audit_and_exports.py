@@ -20,7 +20,11 @@ from app.models.organization import Organization
 from app.models.punch import TimeEntry, TimeEntryAdjustment
 from app.models.user import User
 from app.schemas.adjustment import AuditLogResponse, MasterMetricsResponse
-from app.services.export_service import generate_timesheet_csv, generate_timesheet_pdf
+from app.services.export_service import (
+    build_export_filename,
+    generate_timesheet_csv,
+    generate_timesheet_pdf,
+)
 
 router = APIRouter(tags=["audit-and-exports"])
 
@@ -112,11 +116,21 @@ async def export_timesheet_csv(
         end_date=e_date,
         user_id=effective_user_id,
     )
-    filename = f"espelho-ponto-{s_date.isoformat()}-a-{e_date.isoformat()}.csv"
+    filename = await build_export_filename(
+        db,
+        organization_id=ctx.organization_id,
+        start_date=s_date,
+        end_date=e_date,
+        ext="csv",
+        user_id=effective_user_id,
+    )
     return Response(
         content=csv_bytes,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
     )
 
 
@@ -139,11 +153,21 @@ async def export_timesheet_pdf(
         end_date=e_date,
         user_id=effective_user_id,
     )
-    filename = f"espelho-ponto-{s_date.isoformat()}-a-{e_date.isoformat()}.pdf"
+    filename = await build_export_filename(
+        db,
+        organization_id=ctx.organization_id,
+        start_date=s_date,
+        end_date=e_date,
+        ext="pdf",
+        user_id=effective_user_id,
+    )
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
     )
 
 

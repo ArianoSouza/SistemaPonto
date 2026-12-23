@@ -1,8 +1,10 @@
+import { ShieldCheck } from 'lucide-react';
 import { useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { hydrateSession } from './api/client';
 import type { UserRole } from './api/types';
 import { Layout } from './components/Layout';
+import { ToastViewport } from './components/ui/ToastViewport';
 import { AdjustmentsAndReportsPage } from './features/adjustments/AdjustmentsAndReportsPage';
 import { LoginPage } from './features/auth/LoginPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
@@ -23,8 +25,11 @@ function ProtectedRoute({
 
   if (!isHydrated) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-        Verificando sessão...
+      <div className="min-h-screen bg-[#F7F8FA] flex flex-col items-center justify-center gap-3">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm animate-pulse">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <p className="text-sm font-medium text-slate-500">Verificando sessão...</p>
       </div>
     );
   }
@@ -62,6 +67,7 @@ export function App() {
 
   return (
     <BrowserRouter>
+      <ToastViewport />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route

@@ -55,8 +55,8 @@ export const STATUS_META: Record<
   },
   ENCERRADO: {
     label: 'Encerrado',
-    badgeClass: 'bg-slate-100 text-slate-700 ring-slate-500/20',
-    dotClass: 'bg-slate-500',
+    badgeClass: 'bg-slate-100 text-slate-600 ring-slate-500/15',
+    dotClass: 'bg-slate-400',
   },
   ATRASADO: {
     label: 'Atrasado',

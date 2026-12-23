@@ -28,6 +28,8 @@ class DailySummaryResponse(BaseModel):
     overtime_50_minutes: int
     overtime_100_minutes: int
     late_minutes: int
+    night_minutes: int = 0
+    estimated_night_premium_amount: Decimal = Decimal("0.00")
     estimated_pay_amount: Decimal
     estimated_deduction_amount: Decimal
     status: DailySummaryStatus
@@ -54,6 +56,7 @@ class LiveEmployeeRow(BaseModel):
     month_time_bank_balance_minutes: int = 0
     month_overtime_minutes: int = 0
     month_late_minutes: int = 0
+    month_night_minutes: int = 0
     month_estimated_pay_amount: Decimal = Decimal("0.00")
     month_estimated_deduction_amount: Decimal = Decimal("0.00")
     has_inconsistency: bool = False
@@ -100,6 +103,8 @@ class MyPeriodSummaryResponse(BaseModel):
     total_overtime_50_minutes: int
     total_overtime_100_minutes: int
     total_late_minutes: int
+    total_night_minutes: int = 0
+    total_estimated_night_premium_amount: Decimal = Decimal("0.00")
     total_estimated_pay_amount: Decimal
     total_estimated_deduction_amount: Decimal
     days: list[DailySummaryResponse]

@@ -1,19 +1,27 @@
 import { useAuthStore } from '../store/authStore';
 import type {
+  AbsenceType,
   AdjustmentAction,
   AuditLogItem,
   ChainIntegrity,
   DashboardSummary,
+  EmployeeMonthDetail,
+  FaceEnrollResponse,
+  HolidayItem,
+  JustifiedAbsenceItem,
   MasterMetrics,
   MyPeriodSummary,
   NextPunchInfo,
   Organization,
+  PayrollPeriodLockItem,
   PunchType,
   SalaryType,
   TimeEntry,
   TimeEntryAdjustment,
   TokenResponse,
+  TotemFacialIdentifyInfo,
   TotemIdentifyInfo,
+  UserBiometricStatus,
   UserItem,
   WorkSchedule,
   WorkScheduleDay,
@@ -29,7 +37,7 @@ export class ApiError extends Error {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
@@ -111,6 +119,16 @@ async function apiFetch<T>(
 }
 
 export const api = {
+  // Health / Server Clock
+  getHealth: () =>
+    apiFetch<{
+      status: string;
+      database: string;
+      server_time_utc: string;
+      server_time_local: string;
+      timezone: string;
+    }>('/health', {}, false),
+
   // Auth
   login: (email: string, password: string) =>
     apiFetch<TokenResponse>('/auth/login', {
@@ -193,6 +211,9 @@ export const api = {
     userId: string,
     payload: {
       full_name?: string;
+      email?: string;
+      employee_code?: string | null;
+      password?: string;
       is_active?: boolean;
       pin?: string;
       role?: 'ADM' | 'FUNCIONARIO' | 'TOTEM';
@@ -258,6 +279,12 @@ export const api = {
       body: JSON.stringify({ pin }),
     }),
 
+  totemIdentifyByFace: (image_base64: string) =>
+    apiFetch<TotemFacialIdentifyInfo>('/punches/totem/identify-facial', {
+      method: 'POST',
+      body: JSON.stringify({ image_base64 }),
+    }),
+
   punchWithPin: (payload: {
     pin: string;
     latitude: string;
@@ -271,6 +298,39 @@ export const api = {
     apiFetch<TimeEntry>('/punches/pin', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  punchWithFace: (payload: {
+    image_base64?: string;
+    facial_confirmation_token?: string;
+    expected_user_id?: string;
+    latitude: string;
+    longitude: string;
+    geo_accuracy_meters?: string;
+    entry_type?: PunchType;
+    client_reported_at?: string;
+  }) =>
+    apiFetch<TimeEntry>('/punches/facial', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Biometrics
+  getUserBiometrics: (userId: string) =>
+    apiFetch<UserBiometricStatus>(`/users/${userId}/biometrics`),
+
+  enrollUserBiometrics: (
+    userId: string,
+    payload: { images_base64: string[]; record_consent: boolean }
+  ) =>
+    apiFetch<FaceEnrollResponse>(`/users/${userId}/biometrics/enroll`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  revokeUserBiometrics: (userId: string) =>
+    apiFetch<{ message: string }>(`/users/${userId}/biometrics`, {
+      method: 'DELETE',
     }),
 
   listMyPunches: () => apiFetch<TimeEntry[]>('/punches/me'),
@@ -299,6 +359,73 @@ export const api = {
 
   getMyPeriodSummary: () => apiFetch<MyPeriodSummary>('/reports/my-summary'),
 
+  getEmployeeMonthDetail: (userId: string, year?: number, month?: number) => {
+    const qs = new URLSearchParams();
+    if (year) qs.set('year', String(year));
+    if (month) qs.set('month', String(month));
+    const q = qs.toString();
+    return apiFetch<EmployeeMonthDetail>(
+      `/dashboard/employees/${userId}/month${q ? `?${q}` : ''}`
+    );
+  },
+
+  // HR: Holidays, Justified Absences & Payroll Period Locks
+  listHolidays: (year?: number) =>
+    apiFetch<HolidayItem[]>(`/hr/holidays${year ? `?year=${year}` : ''}`),
+
+  createHoliday: (payload: {
+    holiday_date: string;
+    name: string;
+    is_recurring_yearly: boolean;
+  }) =>
+    apiFetch<HolidayItem>('/hr/holidays', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  seedBrazilHolidays: (year?: number) =>
+    apiFetch<{ message: string }>(`/hr/holidays/seed-brazil${year ? `?year=${year}` : ''}`, {
+      method: 'POST',
+    }),
+
+  deleteHoliday: (holidayId: string) =>
+    apiFetch<{ message: string }>(`/hr/holidays/${holidayId}`, { method: 'DELETE' }),
+
+  listAbsences: (params?: { user_id?: string; start_date?: string; end_date?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.start_date) qs.set('start_date', params.start_date);
+    if (params?.end_date) qs.set('end_date', params.end_date);
+    const q = qs.toString();
+    return apiFetch<JustifiedAbsenceItem[]>(`/hr/absences${q ? `?${q}` : ''}`);
+  },
+
+  createAbsence: (payload: {
+    user_id: string;
+    start_date: string;
+    end_date: string;
+    absence_type: AbsenceType;
+    reason: string;
+  }) =>
+    apiFetch<JustifiedAbsenceItem>('/hr/absences', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAbsence: (absenceId: string) =>
+    apiFetch<{ message: string }>(`/hr/absences/${absenceId}`, { method: 'DELETE' }),
+
+  listPeriodLocks: () => apiFetch<PayrollPeriodLockItem[]>('/hr/period-locks'),
+
+  lockPayrollPeriod: (payload: { year: number; month: number; notes?: string }) =>
+    apiFetch<PayrollPeriodLockItem>('/hr/period-locks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  unlockPayrollPeriod: (year: number, month: number) =>
+    apiFetch<{ message: string }>(`/hr/period-locks/${year}/${month}`, { method: 'DELETE' }),
+
   // Org Punches & Chain Integrity
   listOrgPunches: (params: { user_id?: string; start_date?: string; end_date?: string }) => {
     const qs = new URLSearchParams();
@@ -312,6 +439,8 @@ export const api = {
   checkChainIntegrity: () => apiFetch<ChainIntegrity>('/punches/integrity'),
 
   // Adjustments
+  listMyAdjustments: () => apiFetch<TimeEntryAdjustment[]>('/adjustments/me'),
+
   listAdjustments: (params?: { user_id?: string; start_date?: string; end_date?: string }) => {
     const qs = new URLSearchParams();
     if (params?.user_id) qs.set('user_id', params.user_id);
@@ -357,19 +486,35 @@ export const api = {
     if (params?.end_date) qs.set('end_date', params.end_date);
     if (params?.user_id) qs.set('user_id', params.user_id);
     const q = qs.toString();
-    const token = useAuthStore.getState().accessToken;
-    const res = await fetch(`/api/v1/exports/timesheet.${format}${q ? `?${q}` : ''}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
-    });
+
+    const doRequest = async (token: string | null) =>
+      fetch(`/api/v1/exports/timesheet.${format}${q ? `?${q}` : ''}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+      });
+
+    let res = await doRequest(useAuthStore.getState().accessToken);
+    if (res.status === 401) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        res = await doRequest(refreshed);
+      }
+    }
     if (!res.ok) {
       throw new ApiError(res.status, 'Falha ao gerar arquivo para exportação.');
     }
+
+    const disp = res.headers.get('content-disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    const filename =
+      match?.[1] ||
+      `relatorio-ponto-${params?.user_id ? 'colaborador' : 'geral'}-${params?.start_date || 'atual'}.${format}`;
+
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `espelho-ponto-${params?.start_date || 'atual'}.${format}`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -1,3 +1,4 @@
+import { ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { refreshSession } from './api';
 import { LoginView } from './LoginView';
@@ -29,8 +30,11 @@ export function App() {
 
   if (hydrating) {
     return (
-      <div className="min-h-[100dvh] w-full bg-slate-950 flex items-center justify-center text-sm text-slate-300">
-        Iniciando PontoSync Totem...
+      <div className="min-h-[100dvh] w-full bg-[#F4F6FA] flex flex-col items-center justify-center gap-3">
+        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-sm animate-pulse">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <p className="text-sm font-medium text-slate-500">Iniciando PontoSync Totem...</p>
       </div>
     );
   }

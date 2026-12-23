@@ -12,6 +12,7 @@ from app.core.deps import (
 from app.db.session import get_db
 from app.models.enums import UserRole
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
+from app.services.biometric_service import get_org_users_with_active_biometrics
 from app.services.user_service import (
     create_org_user,
     get_org_user_or_404,
@@ -57,7 +58,10 @@ async def list_users(
         is_active=is_active,
         search=search,
     )
-    return [UserResponse.from_orm_user(u) for u in users]
+    enrolled_ids = await get_org_users_with_active_biometrics(
+        db, organization_id=ctx.organization_id
+    )
+    return [UserResponse.from_orm_user(u, has_biometrics=(u.id in enrolled_ids)) for u in users]
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -66,8 +70,12 @@ async def get_user(
     ctx: TenantContext = Depends(require_roles(UserRole.ADM)),
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
+    assert ctx.organization_id is not None
     user = await get_org_user_or_404(db, user_id=user_id, organization_id=ctx.organization_id)
-    return UserResponse.from_orm_user(user)
+    enrolled_ids = await get_org_users_with_active_biometrics(
+        db, organization_id=ctx.organization_id
+    )
+    return UserResponse.from_orm_user(user, has_biometrics=(user.id in enrolled_ids))
 
 
 @router.patch("/{user_id}", response_model=UserResponse)

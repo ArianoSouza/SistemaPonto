@@ -28,6 +28,13 @@ for (const perm of requiredPermissions) {
   }
 }
 
+if (!manifest.includes('android.hardware.camera')) {
+  manifest = manifest.replace(
+    '</manifest>',
+    `    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-feature android:name="android.hardware.camera.front" android:required="false" />\n</manifest>`
+  );
+}
+
 fs.writeFileSync(manifestPath, manifest, 'utf8');
 
 // Mantem a tela sempre acesa no modo Totem

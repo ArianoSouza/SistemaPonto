@@ -30,7 +30,13 @@ export interface TotemIdentifyInfo {
   employee_code: string | null;
   work_date: string;
   next_expected_entry: PunchType | null;
-  recorded_today: PunchType[];
+  completed_entries?: PunchType[];
+  recorded_today?: PunchType[];
+}
+
+export interface TotemFacialIdentifyInfo extends TotemIdentifyInfo {
+  facial_confidence: string;
+  facial_confirmation_token: string;
 }
 
 export interface TimeEntry {

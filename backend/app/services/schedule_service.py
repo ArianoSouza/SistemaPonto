@@ -91,6 +91,7 @@ async def create_work_schedule(
                 expected_entry=d.expected_entry,
                 expected_break_start=d.expected_break_start,
                 expected_break_end=d.expected_break_end,
+                expected_break_minutes=d.expected_break_minutes,
                 expected_exit=d.expected_exit,
                 expected_work_minutes=d.expected_work_minutes or 0,
             )
@@ -163,6 +164,45 @@ async def get_active_schedule_for_date(
         .limit(1)
     )
     return result.scalar_one_or_none()
+
+
+async def get_active_schedules_for_org(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    on_date: date | None = None,
+    user_ids: list[uuid.UUID] | None = None,
+    tz_name: str | None = None,
+) -> dict[uuid.UUID, WorkSchedule]:
+    """
+    Carrega em uma unica query (evitando N+1) a jornada vigente de todos os colaboradores
+    da organizacao na data de referencia, mapeada por user_id.
+    """
+    target_date = on_date or now_local(tz_name).date()
+    stmt = (
+        select(WorkSchedule)
+        .where(
+            WorkSchedule.organization_id == organization_id,
+            WorkSchedule.effective_from <= target_date,
+            or_(
+                WorkSchedule.effective_to.is_(None),
+                WorkSchedule.effective_to >= target_date,
+            ),
+        )
+        .order_by(WorkSchedule.user_id.asc(), WorkSchedule.effective_from.desc())
+    )
+    if user_ids is not None:
+        if not user_ids:
+            return {}
+        stmt = stmt.where(WorkSchedule.user_id.in_(user_ids))
+
+    rows = (await db.execute(stmt)).scalars().all()
+    schedules_by_user: dict[uuid.UUID, WorkSchedule] = {}
+    for sched in rows:
+        # Como esta ordenado por effective_from DESC, a primeira ocorrencia por user_id e a mais recente
+        if sched.user_id not in schedules_by_user:
+            schedules_by_user[sched.user_id] = sched
+    return schedules_by_user
 
 
 async def update_work_schedule(
@@ -245,6 +285,7 @@ async def update_work_schedule(
                     expected_entry=d.expected_entry,
                     expected_break_start=d.expected_break_start,
                     expected_break_end=d.expected_break_end,
+                    expected_break_minutes=d.expected_break_minutes,
                     expected_exit=d.expected_exit,
                     expected_work_minutes=d.expected_work_minutes or 0,
                 )

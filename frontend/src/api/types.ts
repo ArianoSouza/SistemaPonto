@@ -52,9 +52,34 @@ export interface UserItem {
   role: UserRole;
   is_active: boolean;
   has_pin: boolean;
+  has_biometrics: boolean;
   biometric_consent_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UserBiometricStatus {
+  user_id: string;
+  has_consent: boolean;
+  biometric_consent_at: string | null;
+  enrolled_embeddings_count: number;
+  active_model_version: string | null;
+  current_model_version: string;
+  is_enrolled: boolean;
+  needs_reenrollment: boolean;
+}
+
+export interface FaceEnrollResponse {
+  user_id: string;
+  enrolled_count: number;
+  model_version: string;
+  min_consistency_score: string;
+  biometric_consent_at: string;
+}
+
+export interface TotemFacialIdentifyInfo extends TotemIdentifyInfo {
+  facial_confidence: string;
+  facial_confirmation_token: string;
 }
 
 export interface WorkScheduleDay {
@@ -64,6 +89,7 @@ export interface WorkScheduleDay {
   expected_entry: string | null;
   expected_break_start: string | null;
   expected_break_end: string | null;
+  expected_break_minutes?: number | null;
   expected_exit: string | null;
   expected_work_minutes?: number;
 }
@@ -141,6 +167,7 @@ export interface LiveEmployeeRow {
   month_time_bank_balance_minutes: number;
   month_overtime_minutes: number;
   month_late_minutes: number;
+  month_night_minutes?: number;
   month_estimated_pay_amount: string;
   month_estimated_deduction_amount: string;
   has_inconsistency: boolean;
@@ -252,4 +279,91 @@ export interface MasterMetrics {
   recent_security_alerts: number;
   server_time_utc: string;
   server_time_local: string;
+}
+
+export type AbsenceType =
+  | 'ATESTADO'
+  | 'FERIAS'
+  | 'FOLGA_COMPENSATORIA'
+  | 'LICENCA'
+  | 'ABONO_GESTOR';
+
+export interface HolidayItem {
+  id: string;
+  organization_id: string;
+  holiday_date: string;
+  name: string;
+  is_recurring_yearly: boolean;
+  created_at: string;
+}
+
+export interface JustifiedAbsenceItem {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  user_name: string | null;
+  start_date: string;
+  end_date: string;
+  absence_type: AbsenceType;
+  reason: string;
+  approved_by_user_id: string;
+  approved_by_name: string | null;
+  created_at: string;
+}
+
+export interface PayrollPeriodLockItem {
+  id: string;
+  organization_id: string;
+  year: number;
+  month: number;
+  locked_by_user_id: string;
+  locked_by_name: string | null;
+  notes: string | null;
+  locked_at: string;
+}
+
+export interface EmployeeMonthDayItem {
+  work_date: string;
+  entrada_local: string | null;
+  saida_intervalo_local: string | null;
+  retorno_intervalo_local: string | null;
+  saida_local: string | null;
+  worked_minutes: number;
+  expected_minutes: number;
+  balance_minutes: number;
+  overtime_50_minutes: number;
+  overtime_100_minutes: number;
+  late_minutes: number;
+  night_minutes: number;
+  estimated_night_premium_amount: string;
+  estimated_pay_amount: string;
+  estimated_deduction_amount: string;
+  status: 'COMPLETE' | 'INCOMPLETE' | 'ABSENT' | 'DAY_OFF' | 'JUSTIFIED';
+  is_holiday: boolean;
+  holiday_name: string | null;
+  absence_type: string | null;
+  absence_reason: string | null;
+  has_adjustments: boolean;
+  has_geofence_alert: boolean;
+}
+
+export interface EmployeeMonthDetail {
+  user_id: string;
+  full_name: string;
+  email: string;
+  employee_code: string | null;
+  year: number;
+  month: number;
+  is_period_locked: boolean;
+  total_worked_minutes: number;
+  total_expected_minutes: number;
+  accumulated_balance_minutes: number;
+  total_overtime_50_minutes: number;
+  total_overtime_100_minutes: number;
+  total_late_minutes: number;
+  total_night_minutes: number;
+  total_estimated_night_premium_amount: string;
+  total_estimated_pay_amount: string;
+  total_estimated_deduction_amount: string;
+  days: EmployeeMonthDayItem[];
 }

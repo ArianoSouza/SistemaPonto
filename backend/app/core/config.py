@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_login: str = "10/minute"
     rate_limit_pin_punch: str = "5/minute"
+    rate_limit_facial_punch: str = "15/minute"
 
     # Seed ADM_MASTER
     seed_master_email: str = "master@ponto.com.br"
@@ -45,8 +46,13 @@ class Settings(BaseSettings):
     seed_master_name: str = "Administrador Master"
 
     # Biometrics
-    biometric_provider: str = "stub"
+    biometric_provider: Literal["stub", "insightface", "cloud"] = "insightface"
+    biometric_model_name: str = "buffalo_sc"
+    biometric_model_root: str = "/models/insightface"
     biometric_match_threshold: float = 0.65
+    biometric_min_separation_margin: float = 0.05
+    biometric_enroll_consistency_threshold: float = 0.45
+    biometric_min_det_score: float = 0.55
 
     # S3 / MinIO
     s3_endpoint_url: str | None = None

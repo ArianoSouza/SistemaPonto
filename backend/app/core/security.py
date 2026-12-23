@@ -84,3 +84,42 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Tipo de token invalido.")
     return payload
+
+
+def create_facial_confirmation_token(
+    *,
+    organization_id: uuid.UUID,
+    totem_user_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    confidence: str,
+    expires_seconds: int = 90,
+) -> str:
+    """
+    Token curto e assinado retornado por /punches/totem/identify-facial para vincular
+    a tela de confirmacao do Totem a batida final sem precisar reenviar a foto.
+    """
+    issued_at = now_utc()
+    expires_at = issued_at + timedelta(seconds=expires_seconds)
+    payload: dict[str, Any] = {
+        "type": "facial_confirm",
+        "org_id": str(organization_id),
+        "totem_id": str(totem_user_id),
+        "target_user_id": str(target_user_id),
+        "confidence": confidence,
+        "iat": int(issued_at.timestamp()),
+        "exp": int(expires_at.timestamp()),
+        "jti": str(uuid.uuid4()),
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def decode_facial_confirmation_token(token: str) -> dict[str, Any]:
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"require": ["type", "org_id", "totem_id", "target_user_id", "confidence", "exp", "iat"]},
+    )
+    if payload.get("type") != "facial_confirm":
+        raise jwt.InvalidTokenError("Tipo de token de confirmacao facial invalido.")
+    return payload

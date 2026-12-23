@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, extract, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timezone import now_local, now_utc, to_local_tz
@@ -13,12 +13,16 @@ from app.models.enums import (
     PunchType,
     SalaryType,
 )
+from app.models.hr import Holiday, JustifiedAbsence
 from app.models.punch import DailySummary, TimeEntry, TimeEntryAdjustment
 from app.models.schedule import WorkSchedule, WorkScheduleDay
 from app.services.schedule_service import get_active_schedule_for_date
 
 CENT = Decimal("0.01")
 SIXTY = Decimal("60")
+# CLT Art. 73: hora noturna reduzida de 52m30s (52.5 min) e adicional noturno de 20%
+NIGHT_REDUCED_HOUR_MINUTES = Decimal("52.5")
+NIGHT_PREMIUM_RATE = Decimal("0.20")
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,8 @@ class DailyCalculationResult:
     estimated_pay_amount: Decimal
     estimated_deduction_amount: Decimal
     status: DailySummaryStatus
+    night_minutes: int = 0
+    estimated_night_premium_amount: Decimal = Decimal("0.00")
 
 
 def quantize_money(value: Decimal) -> Decimal:
@@ -88,7 +94,8 @@ def calculate_day_pure(
     """
     # Sem jornada configurada: soma tempo liquido se houver pares, sem calculo financeiro
     if schedule is None or schedule_day is None:
-        worked = _compute_worked_minutes(punches_by_type_local, expects_break=True)
+        worked = _compute_worked_minutes(punches_by_type_local)
+        night_min = _compute_night_minutes(punches_by_type_local)
         has_any = bool(punches_by_type_local)
         is_complete = PunchType.ENTRADA in punches_by_type_local and PunchType.SAIDA in punches_by_type_local
         status = (
@@ -106,11 +113,16 @@ def calculate_day_pure(
             estimated_pay_amount=Decimal("0.00"),
             estimated_deduction_amount=Decimal("0.00"),
             status=status,
+            night_minutes=night_min,
+            estimated_night_premium_amount=Decimal("0.00"),
         )
 
     is_workday = bool(schedule_day.is_workday) and not is_holiday
     expected_minutes = int(schedule_day.expected_work_minutes) if is_workday else 0
-    expects_break = bool(schedule_day.expected_break_start and schedule_day.expected_break_end)
+    expects_break = bool(
+        (schedule_day.expected_break_start and schedule_day.expected_break_end)
+        or (schedule_day.expected_break_minutes and schedule_day.expected_break_minutes > 0)
+    )
 
     hourly_rate = compute_hourly_rate(
         salary_type=schedule.salary_type,
@@ -120,7 +132,17 @@ def calculate_day_pure(
     mult_weekday = Decimal(schedule.overtime_multiplier_weekday)
     mult_holiday = Decimal(schedule.overtime_multiplier_holiday)
 
-    worked_minutes = _compute_worked_minutes(punches_by_type_local, expects_break=expects_break)
+    worked_minutes = _compute_worked_minutes(punches_by_type_local)
+    night_minutes = _compute_night_minutes(punches_by_type_local)
+    night_premium = (
+        quantize_money(
+            (Decimal(night_minutes) / NIGHT_REDUCED_HOUR_MINUTES)
+            * hourly_rate
+            * NIGHT_PREMIUM_RATE
+        )
+        if night_minutes > 0
+        else Decimal("0.00")
+    )
     has_entrada = PunchType.ENTRADA in punches_by_type_local
     has_saida = PunchType.SAIDA in punches_by_type_local
     has_break_pair = (
@@ -166,7 +188,7 @@ def calculate_day_pure(
             )
 
         ot100 = worked_minutes
-        pay = (
+        ot_pay = (
             Decimal("0.00")
             if schedule.time_bank_enabled
             else quantize_money((Decimal(ot100) / SIXTY) * hourly_rate * mult_holiday)
@@ -178,9 +200,11 @@ def calculate_day_pure(
             overtime_50_minutes=0,
             overtime_100_minutes=ot100,
             late_minutes=0,
-            estimated_pay_amount=pay,
+            estimated_pay_amount=quantize_money(ot_pay + night_premium),
             estimated_deduction_amount=Decimal("0.00"),
             status=status,
+            night_minutes=night_minutes,
+            estimated_night_premium_amount=night_premium,
         )
 
     # Caso 2: Dia util sem nenhuma batida
@@ -235,9 +259,11 @@ def calculate_day_pure(
             overtime_50_minutes=0,
             overtime_100_minutes=0,
             late_minutes=0,
-            estimated_pay_amount=Decimal("0.00"),
+            estimated_pay_amount=night_premium,
             estimated_deduction_amount=Decimal("0.00"),
             status=DailySummaryStatus.INCOMPLETE,
+            night_minutes=night_minutes,
+            estimated_night_premium_amount=night_premium,
         )
 
     # Caso 4: Dia util completo -> aplica regra de tolerancia CLT Art. 58 §1º
@@ -259,10 +285,10 @@ def calculate_day_pure(
     late_minutes = abs(effective_balance) if effective_balance < 0 else 0
 
     if schedule.time_bank_enabled:
-        pay_amount = Decimal("0.00")
+        ot_pay_amount = Decimal("0.00")
         deduction_amount = Decimal("0.00")
     else:
-        pay_amount = (
+        ot_pay_amount = (
             quantize_money((Decimal(overtime_50) / SIXTY) * hourly_rate * mult_weekday)
             if overtime_50 > 0
             else Decimal("0.00")
@@ -273,6 +299,9 @@ def calculate_day_pure(
             else Decimal("0.00")
         )
 
+    # Adicional noturno e sempre pago em folha (mesmo quando Banco de Horas esta ativo)
+    total_pay_amount = quantize_money(ot_pay_amount + night_premium)
+
     return DailyCalculationResult(
         worked_minutes=worked_minutes,
         expected_minutes=expected_minutes,
@@ -280,17 +309,21 @@ def calculate_day_pure(
         overtime_50_minutes=overtime_50,
         overtime_100_minutes=0,
         late_minutes=late_minutes,
-        estimated_pay_amount=pay_amount,
+        estimated_pay_amount=total_pay_amount,
         estimated_deduction_amount=deduction_amount,
         status=DailySummaryStatus.COMPLETE,
+        night_minutes=night_minutes,
+        estimated_night_premium_amount=night_premium,
     )
 
 
-def _compute_worked_minutes(
-    punches: dict[PunchType, datetime],
-    *,
-    expects_break: bool,
-) -> int:
+def _compute_worked_minutes(punches: dict[PunchType, datetime]) -> int:
+    """
+    Calcula o total de minutos trabalhados liquidos no dia:
+    - Com intervalo completo: (SAIDA_INTERVALO - ENTRADA) + (SAIDA - RETORNO_INTERVALO)
+    - Parcial antes do retorno: (SAIDA_INTERVALO - ENTRADA)
+    - Jornada corrida sem intervalo: (SAIDA - ENTRADA)
+    """
     entrada = punches.get(PunchType.ENTRADA)
     saida_int = punches.get(PunchType.SAIDA_INTERVALO)
     ret_int = punches.get(PunchType.RETORNO_INTERVALO)
@@ -303,6 +336,49 @@ def _compute_worked_minutes(
     if entrada and saida and not saida_int and not ret_int:
         return _minutes_between(entrada, saida)
     return 0
+
+
+def _night_overlap_seconds(start_dt: datetime, end_dt: datetime) -> float:
+    """
+    Calcula a sobreposicao em segundos de um intervalo [start_dt, end_dt] com o periodo
+    noturno CLT (22:00 as 05:00 no fuso local da organizacao).
+    """
+    if end_dt <= start_dt:
+        return 0.0
+    tz = start_dt.tzinfo
+    total_sec = 0.0
+    day_cursor = start_dt.date() - timedelta(days=1)
+    last_day = end_dt.date()
+    while day_cursor <= last_day:
+        win_start = datetime.combine(day_cursor, time(22, 0), tzinfo=tz)
+        win_end = datetime.combine(day_cursor + timedelta(days=1), time(5, 0), tzinfo=tz)
+        ov_start = max(start_dt, win_start)
+        ov_end = min(end_dt, win_end)
+        if ov_end > ov_start:
+            total_sec += (ov_end - ov_start).total_seconds()
+        day_cursor += timedelta(days=1)
+    return total_sec
+
+
+def _compute_night_minutes(punches: dict[PunchType, datetime]) -> int:
+    """Retorna minutos inteiros trabalhados dentro da janela noturna (22:00-05:00)."""
+    entrada = punches.get(PunchType.ENTRADA)
+    saida_int = punches.get(PunchType.SAIDA_INTERVALO)
+    ret_int = punches.get(PunchType.RETORNO_INTERVALO)
+    saida = punches.get(PunchType.SAIDA)
+
+    intervals: list[tuple[datetime, datetime]] = []
+    if entrada and saida_int and ret_int and saida:
+        intervals = [(entrada, saida_int), (ret_int, saida)]
+    elif entrada and saida_int and not ret_int and not saida:
+        intervals = [(entrada, saida_int)]
+    elif entrada and saida and not saida_int and not ret_int:
+        intervals = [(entrada, saida)]
+
+    total_seconds = sum(_night_overlap_seconds(s, e) for s, e in intervals)
+    if total_seconds <= 0:
+        return 0
+    return int(round(total_seconds / 60.0))
 
 
 def _is_within_clt_tolerance(
@@ -351,6 +427,27 @@ def _is_within_clt_tolerance(
 
     if checked_any_punch and total_abs_punch_deviation > tol_daily:
         return False
+
+    # Intervalo flexivel (sem horario fixo, mas com duracao esperada, ex.: 15 min de estagiario):
+    # nao penaliza o horario em que o intervalo foi tirado, apenas desvios na duracao real da pausa.
+    has_flexible_break = (
+        schedule_day.expected_break_start is None
+        and schedule_day.expected_break_end is None
+        and schedule_day.expected_break_minutes is not None
+        and schedule_day.expected_break_minutes > 0
+    )
+    if has_flexible_break:
+        saida_int = punches_by_type_local.get(PunchType.SAIDA_INTERVALO)
+        ret_int = punches_by_type_local.get(PunchType.RETORNO_INTERVALO)
+        if saida_int is not None and ret_int is not None:
+            actual_break_min = _minutes_between(saida_int, ret_int)
+            break_dev = abs(actual_break_min - int(schedule_day.expected_break_minutes))
+            if break_dev > tol_per_punch:
+                return False
+            total_abs_punch_deviation += break_dev
+            if total_abs_punch_deviation > tol_daily:
+                return False
+
     return True
 
 
@@ -450,13 +547,47 @@ async def recalculate_daily_summary(
         dow = _python_weekday_to_schema_dow(work_date)
         schedule_day = next((d for d in schedule.days if d.day_of_week == dow), None)
 
+    # Verifica automaticamente se a data e feriado cadastrado na organizacao (fixo ou recorrente anual)
+    effective_holiday = is_holiday
+    if not effective_holiday:
+        holiday_res = await db.execute(
+            select(Holiday.id)
+            .where(
+                Holiday.organization_id == organization_id,
+                or_(
+                    Holiday.holiday_date == work_date,
+                    and_(
+                        Holiday.is_recurring_yearly.is_(True),
+                        extract("month", Holiday.holiday_date) == work_date.month,
+                        extract("day", Holiday.holiday_date) == work_date.day,
+                    ),
+                ),
+            )
+            .limit(1)
+        )
+        effective_holiday = holiday_res.scalar_one_or_none() is not None
+
+    # Verifica se existe abono/atestado/ferias cobrindo esta data para o colaborador
+    absence_res = await db.execute(
+        select(JustifiedAbsence.id)
+        .where(
+            JustifiedAbsence.organization_id == organization_id,
+            JustifiedAbsence.user_id == user_id,
+            JustifiedAbsence.start_date <= work_date,
+            JustifiedAbsence.end_date >= work_date,
+        )
+        .limit(1)
+    )
+    has_justified = absence_res.scalar_one_or_none() is not None
+
     calc = calculate_day_pure(
         work_date=work_date,
         today_local=now_local(org_timezone).date(),
         punches_by_type_local=effective_punches,
         schedule=schedule,
         schedule_day=schedule_day,
-        is_holiday=is_holiday,
+        is_holiday=effective_holiday,
+        has_justified_adjustment=has_justified,
     )
 
     existing_res = await db.execute(
@@ -483,6 +614,8 @@ async def recalculate_daily_summary(
     summary.overtime_50_minutes = calc.overtime_50_minutes
     summary.overtime_100_minutes = calc.overtime_100_minutes
     summary.late_minutes = calc.late_minutes
+    summary.night_minutes = calc.night_minutes
+    summary.estimated_night_premium_amount = calc.estimated_night_premium_amount
     summary.estimated_pay_amount = calc.estimated_pay_amount
     summary.estimated_deduction_amount = calc.estimated_deduction_amount
     summary.status = calc.status

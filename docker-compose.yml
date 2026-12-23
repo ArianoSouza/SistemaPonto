@@ -47,6 +47,7 @@ services:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - ./backend:/app
+      - insightface_models:/models/insightface
     depends_on:
       postgres:
         condition: service_healthy
@@ -93,3 +94,4 @@ volumes:
   minio_data:
   caddy_data:
   caddy_config:
+  insightface_models:
